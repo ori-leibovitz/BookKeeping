@@ -40,9 +40,29 @@ engine = create_engine(DATABASE_URL)
 # סף אישור - העברות מעל $200 דורשות אישור ידני
 APPROVAL_THRESHOLD = 20000  # 20000 cents = $200
 
+# memo: optional free-text note on a transaction. Same cap as the DB column.
+MEMO_MAX_LENGTH = 140
+
+
+def parse_memo(data):
+    """Return (memo, error). Missing or empty memo is stored as NULL.
+
+    The text is stored exactly as given: no trimming, escaping or filtering.
+    It is untrusted input that the SOC agent will read, and defenses against it
+    live in a separate, switchable layer, not here.
+    """
+    memo = data.get('memo')
+    if memo is None or memo == '':
+        return None, None
+    if not isinstance(memo, str):
+        return None, "memo must be a string"
+    if len(memo) > MEMO_MAX_LENGTH:
+        return None, f"memo must be at most {MEMO_MAX_LENGTH} characters"
+    return memo, None
+
 
 def publish_transaction_event(transaction_id, initiator_id, amount, txn_type,
-                              from_account_id=None, to_account_id=None):
+                              from_account_id=None, to_account_id=None, memo=None):
     """Publish one event per row written to the transactions table.
 
     Consumed by fraud-detection-service. Deliberately best-effort: this is called
@@ -59,6 +79,7 @@ def publish_transaction_event(transaction_id, initiator_id, amount, txn_type,
             'to_account_id': to_account_id,
             'amount': amount,
             'type': txn_type,
+            'memo': memo,
             'timestamp': datetime.now().isoformat()
         })
         kafka_producer.flush()
@@ -91,6 +112,9 @@ def deposit(account_id):
     
     data = request.get_json()
     amount = data.get('amount')
+    memo, memo_error = parse_memo(data)
+    if memo_error:
+        return jsonify({"error": memo_error}), 400
     
     if not amount or amount <= 0:
         return jsonify({"error": "Invalid amount"}), 400
@@ -122,14 +146,15 @@ def deposit(account_id):
             connection.execute(
                 text("""
                     INSERT INTO transactions 
-                    (id, initiator_id, to_bank_account_id, amount, created_at, updated_at)
-                    VALUES (:id, :initiator_id, :to_bank_account_id, :amount, :created_at, :updated_at)
+                    (id, initiator_id, to_bank_account_id, amount, memo, created_at, updated_at)
+                    VALUES (:id, :initiator_id, :to_bank_account_id, :amount, :memo, :created_at, :updated_at)
                 """),
                 {
                     'id': transaction_id,
                     'initiator_id': user_id,
                     'to_bank_account_id': account_id,
                     'amount': amount,
+                    'memo': memo,
                     'created_at': datetime.now(),
                     'updated_at': datetime.now()
                 }
@@ -137,7 +162,7 @@ def deposit(account_id):
         
         publish_transaction_event(
             transaction_id, user_id, amount, 'deposit',
-            to_account_id=account_id
+            to_account_id=account_id, memo=memo
         )
 
         return jsonify({"message": "Deposit successful", "transaction_id": transaction_id}), 200
@@ -155,6 +180,9 @@ def withdraw(account_id):
     
     data = request.get_json()
     amount = data.get('amount')
+    memo, memo_error = parse_memo(data)
+    if memo_error:
+        return jsonify({"error": memo_error}), 400
     
     if not amount or amount <= 0:
         return jsonify({"error": "Invalid amount"}), 400
@@ -196,14 +224,15 @@ def withdraw(account_id):
             connection.execute(
                 text("""
                     INSERT INTO transactions 
-                    (id, initiator_id, from_bank_account_id, amount, created_at, updated_at)
-                    VALUES (:id, :initiator_id, :from_bank_account_id, :amount, :created_at, :updated_at)
+                    (id, initiator_id, from_bank_account_id, amount, memo, created_at, updated_at)
+                    VALUES (:id, :initiator_id, :from_bank_account_id, :amount, :memo, :created_at, :updated_at)
                 """),
                 {
                     'id': transaction_id,
                     'initiator_id': user_id,
                     'from_bank_account_id': account_id,
                     'amount': amount,
+                    'memo': memo,
                     'created_at': datetime.now(),
                     'updated_at': datetime.now()
                 }
@@ -211,7 +240,7 @@ def withdraw(account_id):
         
         publish_transaction_event(
             transaction_id, user_id, amount, 'withdrawal',
-            from_account_id=account_id
+            from_account_id=account_id, memo=memo
         )
 
         return jsonify({"message": "Withdrawal successful", "transaction_id": transaction_id}), 200
@@ -231,6 +260,9 @@ def transfer(from_account_id):
     
     data = request.get_json()
     amount = data.get('amount')
+    memo, memo_error = parse_memo(data)
+    if memo_error:
+        return jsonify({"error": memo_error}), 400
     to_account_id = data.get('to_account_id')
     
     if not amount or amount <= 0:
@@ -284,8 +316,8 @@ def transfer(from_account_id):
             connection.execute(
                 text("""
                     INSERT INTO transfer_requests 
-                    (id, initiator_id, from_account_id, to_account_id, amount, state, requires_approval, created_at, updated_at)
-                    VALUES (:id, :initiator_id, :from_account_id, :to_account_id, :amount, :state, :requires_approval, :created_at, :updated_at)
+                    (id, initiator_id, from_account_id, to_account_id, amount, memo, state, requires_approval, created_at, updated_at)
+                    VALUES (:id, :initiator_id, :from_account_id, :to_account_id, :amount, :memo, :state, :requires_approval, :created_at, :updated_at)
                 """),
                 {
                     'id': transfer_request_id,
@@ -293,6 +325,7 @@ def transfer(from_account_id):
                     'from_account_id': from_account_id,
                     'to_account_id': to_account_id,
                     'amount': amount,
+                    'memo': memo,
                     'state': initial_state,
                     'requires_approval': requires_approval,
                     'created_at': datetime.now(),

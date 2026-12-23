@@ -48,6 +48,14 @@ CREATE TABLE IF NOT EXISTS "transfer_requests" (
     "updated_at" TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL
 );
 
+-- ===== memo: free-text note attached to a transaction =====
+-- Untrusted user input that later reaches the SOC triage agent through
+-- get_transaction_history: the attack surface of feature 3. Capped at 140
+-- characters, like SEPA remittance information; the API enforces the same cap.
+-- ADD COLUMN IF NOT EXISTS so re-running this file upgrades an existing database.
+ALTER TABLE "transactions"      ADD COLUMN IF NOT EXISTS "memo" VARCHAR(140);
+ALTER TABLE "transfer_requests" ADD COLUMN IF NOT EXISTS "memo" VARCHAR(140);
+
 -- Indexes for users
 CREATE INDEX IF NOT EXISTS "users_email_index" ON "users"("email");
 ALTER TABLE "users" ADD PRIMARY KEY("id");

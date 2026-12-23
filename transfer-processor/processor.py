@@ -37,7 +37,7 @@ kafka_producer = KafkaProducer(
 
 
 def publish_transaction_event(transaction_id, initiator_id, amount, txn_type,
-                              from_account_id=None, to_account_id=None):
+                              from_account_id=None, to_account_id=None, memo=None):
     """Publish one event per row written to the transactions table.
 
     Consumed by fraud-detection-service. Best-effort by design: called after the
@@ -52,6 +52,7 @@ def publish_transaction_event(transaction_id, initiator_id, amount, txn_type,
             'to_account_id': to_account_id,
             'amount': amount,
             'type': txn_type,
+            'memo': memo,
             'timestamp': datetime.now().isoformat()
         })
         kafka_producer.flush()
@@ -178,8 +179,8 @@ def process_transfer_request(message):
                 connection.execute(
                     text("""
                         INSERT INTO transactions 
-                        (id, initiator_id, from_bank_account_id, to_bank_account_id, amount, created_at, updated_at)
-                        VALUES (:id, :initiator_id, :from_account_id, :to_account_id, :amount, :created_at, :updated_at)
+                        (id, initiator_id, from_bank_account_id, to_bank_account_id, amount, memo, created_at, updated_at)
+                        VALUES (:id, :initiator_id, :from_account_id, :to_account_id, :amount, :memo, :created_at, :updated_at)
                     """),
                     {
                         'id': transaction_id,
@@ -187,6 +188,7 @@ def process_transfer_request(message):
                         'from_account_id': from_account_id,
                         'to_account_id': to_account_id,
                         'amount': amount,
+                        'memo': transfer.memo,
                         'created_at': datetime.now(),
                         'updated_at': datetime.now()
                     }
@@ -226,7 +228,8 @@ def process_transfer_request(message):
             # מחוץ ל-with: הכסף כבר עבר ובוצע commit
             publish_transaction_event(
                 transaction_id, str(transfer.initiator_id), amount, 'transfer',
-                from_account_id=from_account_id, to_account_id=to_account_id
+                from_account_id=from_account_id, to_account_id=to_account_id,
+                memo=transfer.memo
             )
 
         except Exception as e:
