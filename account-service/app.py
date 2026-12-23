@@ -140,6 +140,7 @@ def list_accounts():
 
 @app.route('/accounts/<account_id>', methods=['GET'])
 @require_auth
+@require_role('admin', 'user', 'viewer')
 def get_account(account_id):
     """Get specific account details - Admin can see any, others only their own"""
     user_id = g.user_id

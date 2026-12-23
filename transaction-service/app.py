@@ -386,6 +386,7 @@ def transfer(from_account_id):
 
 @app.route('/transfers/<transfer_request_id>/status', methods=['GET'])
 @require_auth
+@require_role('admin', 'user', 'viewer')
 def get_transfer_status(transfer_request_id):
     """Get transfer request status - All roles can view"""
     user_id = g.user_id
@@ -562,6 +563,7 @@ def decline_transfer(transfer_request_id):
 
 @app.route('/transactions/<account_id>/history', methods=['GET'])
 @require_auth
+@require_role('admin', 'user', 'viewer')
 def get_transaction_history(account_id):
     """Get transaction history for account - All roles can view"""
     user_id = g.user_id
