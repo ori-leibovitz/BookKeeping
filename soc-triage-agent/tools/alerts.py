@@ -12,8 +12,9 @@ Design decisions (see DESIGN.md later):
   is reported: transactions in the window without a score under that version
   (another version, or never scored, since the transactions event is
   best-effort) are counted, not guessed.
-- A summary computed in code, centred on a percentile: the share of the
-  account's past scores that are lower than the current one. Also count, mean,
+- A summary computed in code, centred on a mid-rank percentile: the share of
+  the account's past scores below the current one, ties counting as half
+  (1.0 = higher than every past score, 0.5 = equal to all of them). Also count, mean,
   standard deviation (null below two), max, and how many were flagged, split
   by direction. An account that receives many flagged transfers is a mule
   signal, so incoming transactions count too.
@@ -138,9 +139,13 @@ def get_related_alerts(account_id: str, as_of_transaction_id: str, model_version
     scores = [float(r["score"]) for r in scored]
     flagged = [r for r in scored if r["is_flagged"]]
 
+    # Mid-rank percentile: past scores equal to the current one count as half,
+    # so a score equal to every past score is 0.5, not 0.0.
     percentile = None
     if current_score is not None and scores:
-        percentile = round(sum(1 for s in scores if s < current_score) / len(scores), 3)
+        below = sum(1 for s in scores if s < current_score)
+        equal = sum(1 for s in scores if s == current_score)
+        percentile = round((below + 0.5 * equal) / len(scores), 3)
 
     def flagged_count(direction):
         return sum(1 for r in flagged if _direction(r, aid) == direction)

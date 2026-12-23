@@ -14,7 +14,8 @@ Design decisions (see DESIGN.md later):
   back to the newest version seen before the transaction. With no version at
   all, the flag counts are null, not 0.
 - At most 10 counterparties, ordered by number of transactions; the total and a
-  truncation flag are reported. The counterparty of the transaction under
+  truncation flag are reported. Flags are summed across all counterparties,
+  listed or not (flags_across_all), so the limit cannot hide a flagged one. The counterparty of the transaction under
   investigation is always reported separately, even when new or not listed.
 - Spread (distinct senders and recipients over 24 hours and 90 days) is
   computed here. Deposits and withdrawals have no counterparty and transfers
@@ -174,7 +175,9 @@ def get_account_relations(account_id: str, as_of_transaction_id: str, model_vers
 
         ranked = sorted(stats, key=lambda c: (-(stats[c]["n_outgoing"] + stats[c]["n_incoming"]), c))
         listed = ranked[:MAX_LISTED]
-        lookup = sorted(set(listed) | ({current_cp} if current_cp else set()))
+        # Flags are counted for every counterparty, not only the listed ones,
+        # so a flagged counterparty cut off by the limit still shows in the totals.
+        lookup = sorted(set(ranked) | ({current_cp} if current_cp else set()))
 
         cp_accounts = {}
         flags = {}
@@ -217,6 +220,15 @@ def get_account_relations(account_id: str, as_of_transaction_id: str, model_vers
                       and e["to_id"] and str(e["to_id"]) != aid}
         return {"distinct_senders": len(senders), "distinct_recipients": len(recipients)}
 
+    flag_summary = None
+    if mv:
+        flagged_cps = [cp for cp in ranked if flags.get(cp, 0) > 0]
+        flag_summary = {
+            "n_counterparties_with_flags": len(flagged_cps),
+            "n_with_flags_not_listed": sum(1 for cp in flagged_cps if cp not in listed),
+            "total_flagged_with_others": sum(flags.get(cp, 0) for cp in ranked),
+        }
+
     current = None
     if current_cp:
         current = {**describe(current_cp), "seen_before": current_cp in stats}
@@ -245,6 +257,7 @@ def get_account_relations(account_id: str, as_of_transaction_id: str, model_vers
             "n_total": len(ranked),
             "returned": len(listed),
             "truncated": len(ranked) > len(listed),
+            "flags_across_all": flag_summary,
             "listed": [describe(cp) for cp in listed],
         },
         "same_second_count": same_second,

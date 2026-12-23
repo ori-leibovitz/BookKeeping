@@ -8,6 +8,8 @@ Design decisions (see DESIGN.md later):
   suddenly moves money is a fraud pattern; widening the window would hide it.
   Instead the tool reports how many transactions the window held and how long
   ago the previous one was.
+- Transfers to the account itself are counted apart (n_self), not as both
+  outgoing and incoming, so n_transactions = outgoing.n + incoming.n + n_self.
 - Reliability is reported, not hidden: counts accompany every statistic, and
   the standard deviation is null (not 0) when fewer than two values exist.
 - created_at has one-second resolution. Other transactions in the same second
@@ -148,8 +150,17 @@ def get_account_profile(account_id: str, as_of_transaction_id: str) -> dict:
     else:
         side = "none"
 
-    outgoing = [r["amount"] for r in history if r["from_id"] and str(r["from_id"]) == aid]
-    incoming = [r["amount"] for r in history if r["to_id"] and str(r["to_id"]) == aid]
+    # A transfer to itself moves no money in or out, so it is counted on its own
+    # rather than in both directions (get_account_relations ignores it too).
+    def is_self(r):
+        return bool(r["from_id"] and r["to_id"]
+                    and str(r["from_id"]) == aid and str(r["to_id"]) == aid)
+
+    n_self = sum(1 for r in history if is_self(r))
+    outgoing = [r["amount"] for r in history
+                if not is_self(r) and r["from_id"] and str(r["from_id"]) == aid]
+    incoming = [r["amount"] for r in history
+                if not is_self(r) and r["to_id"] and str(r["to_id"]) == aid]
 
     # Counterparties in the window: the other account on each transfer.
     counts = {}
@@ -191,6 +202,7 @@ def get_account_profile(account_id: str, as_of_transaction_id: str) -> dict:
             "n_transactions": len(history),
             "outgoing": _amount_stats(outgoing),
             "incoming": _amount_stats(incoming),
+            "n_self": n_self,
             "night_share": night_share,
             "top_counterparties": [{"account_id": a, "n": n} for a, n in top],
             "counterparty_seen_before": seen_before,
